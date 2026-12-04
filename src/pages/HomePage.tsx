@@ -197,7 +197,6 @@ export function HomePage() {
             />
           </>
         )}
-
         {isBrowsing && (
         <div className={`${cardClass} p-1.5 sm:p-2`}>
           {feed.isPending ? (
@@ -332,50 +331,63 @@ function DailyWinners({
 
   return (
     <div className="space-y-7">
-      {groups.map((group, groupIndex) => (
-        <section key={group.day} aria-labelledby={`day-${group.day}`}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-            <h2 id={`day-${group.day}`} className="text-lg">
-              <Link
-                to={groupIndex === 0 ? '/today' : `/leaderboard/daily/${group.day}`}
-                className="group inline-flex items-center gap-2 rounded-full border border-line bg-surface py-1.5 pe-3 ps-2 font-extrabold text-ink shadow-card transition-colors hover:border-brand-600 hover:text-brand-700"
-              >
-                <span className="grid size-7 place-items-center rounded-full bg-brand-50 text-brand-700">
-                  <Sparkles size={14} strokeWidth={2} aria-hidden />
-                </span>
-                {groupIndex === 0 ? 'محصولات امروز' : `برترین‌های ${formatDay(group.day)}`}
-                <ArrowLeft size={15} strokeWidth={2} className="text-ink-faint transition-colors group-hover:text-brand-700" aria-hidden />
-              </Link>
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                to={groupIndex === 0 ? '/leaderboard/daily' : `/leaderboard/daily/${group.day}`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[13px] font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
-              >
-                <CalendarDays size={14} strokeWidth={1.75} aria-hidden />
-                {formatDay(group.day)}
-              </Link>
-              <ButtonLink
-                to={groupIndex === 0 ? '/leaderboard/daily' : `/leaderboard/daily/${group.day}`}
-                variant="secondary"
-                size="sm"
-                icon={<Trophy size={14} strokeWidth={2} aria-hidden />}
-              >
-                جدول این روز
-              </ButtonLink>
+      {groups[0]!.day !== tehranDateLabel() && (
+        <p className="rounded-card border border-line bg-surface px-4 py-3 text-[13px] text-ink-muted">
+          این هفته هنوز محصول تازه‌ای منتشر نشده؛ آخرین هفته‌ای که محصول داشت را می‌بینی.
+        </p>
+      )}
+      {groups.map((group) => {
+        // The newest group is only "today" when a product actually launched
+        // today; otherwise the week we are showing is an earlier, quieter one
+        // and every section links to its own dated page.
+        const isToday = group.day === tehranDateLabel()
+        const dayHref = isToday ? '/today' : `/leaderboard/daily/${group.day}`
+        const boardHref = isToday ? '/leaderboard/daily' : `/leaderboard/daily/${group.day}`
+        return (
+          <section key={group.day} aria-labelledby={`day-${group.day}`}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+              <h2 id={`day-${group.day}`} className="text-lg">
+                <Link
+                  to={dayHref}
+                  className="group inline-flex items-center gap-2 rounded-full border border-line bg-surface py-1.5 pe-3 ps-2 font-extrabold text-ink shadow-card transition-colors hover:border-brand-600 hover:text-brand-700"
+                >
+                  <span className="grid size-7 place-items-center rounded-full bg-brand-50 text-brand-700">
+                    <Sparkles size={14} strokeWidth={2} aria-hidden />
+                  </span>
+                  {isToday ? 'محصولات امروز' : `برترین‌های ${formatDay(group.day)}`}
+                  <ArrowLeft size={15} strokeWidth={2} className="text-ink-faint transition-colors group-hover:text-brand-700" aria-hidden />
+                </Link>
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  to={boardHref}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[13px] font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
+                >
+                  <CalendarDays size={14} strokeWidth={1.75} aria-hidden />
+                  {formatDay(group.day)}
+                </Link>
+                <ButtonLink
+                  to={boardHref}
+                  variant="secondary"
+                  size="sm"
+                  icon={<Trophy size={14} strokeWidth={2} aria-hidden />}
+                >
+                  جدول این روز
+                </ButtonLink>
+              </div>
             </div>
-          </div>
-          <div className={`${cardClass} p-1.5 sm:p-2`}>
-            <ol aria-label={`محصولات ${formatDay(group.day)}`}>
-              {group.items.map((product) => (
-                <li key={product.id}>
-                  <ProductRow product={product} voted={votes?.has(product.id) ?? false} saved={saved?.has(product.id) ?? false} rank={product.rank} />
-                </li>
-              ))}
-            </ol>
-          </div>
-        </section>
-      ))}
+            <div className={`${cardClass} p-1.5 sm:p-2`}>
+              <ol aria-label={`محصولات ${formatDay(group.day)}`}>
+                {group.items.map((product) => (
+                  <li key={product.id}>
+                    <ProductRow product={product} voted={votes?.has(product.id) ?? false} saved={saved?.has(product.id) ?? false} rank={product.rank} />
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </section>
+        )
+      })}
     </div>
   )
 }

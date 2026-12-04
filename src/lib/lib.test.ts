@@ -1,5 +1,6 @@
 import { createElement } from 'react'
 import { describe, expect, it } from 'vitest'
+import { dayWindowEndingOn } from './engagement'
 import { formatNumber, formatRelative } from './format'
 import { hostnameOf, normalizeFa, slugify, withReferralUtm } from './text'
 import indexHtml from '../../index.html?raw'
@@ -51,6 +52,24 @@ describe('formatting', () => {
     const now = new Date('2026-01-10T12:00:00Z')
     expect(formatRelative('2026-01-10T11:59:50Z', now)).toBe('همین حالا')
     expect(formatRelative('2026-01-08T12:00:00Z', now)).toBe('پریروز')
+  })
+})
+
+describe('day windows', () => {
+  it('covers a full week ending on the anchor day, in Tehran time', () => {
+    const window = dayWindowEndingOn('2026-11-27', 7)
+    expect(window.endDay).toBe('2026-11-27')
+    expect(window.startDay).toBe('2026-11-21')
+    // The window is half-open: 00:00 of the start day up to 00:00 after the end.
+    expect(new Date(window.startIso).toISOString()).toBe('2026-11-20T20:30:00.000Z')
+    expect(new Date(window.endIso).toISOString()).toBe('2026-11-27T20:30:00.000Z')
+  })
+
+  it('treats a single day as that day only', () => {
+    expect(dayWindowEndingOn('2026-11-27', 1)).toMatchObject({
+      startDay: '2026-11-27',
+      endDay: '2026-11-27',
+    })
   })
 })
 

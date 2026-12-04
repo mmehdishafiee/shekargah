@@ -1,7 +1,7 @@
 import { AuthError, createClient, type PostgrestError, type SupabaseClient } from '@supabase/supabase-js'
 import { ApiError, type ApiErrorCode } from '@/lib/errors'
 import { env } from '@/lib/env'
-import { leaderboardWindow, tehranDateLabel } from '@/lib/engagement'
+import { dayWindowEndingOn, leaderboardWindow, tehranDateLabel } from '@/lib/engagement'
 import { toWebpFile } from '@/lib/image'
 import { normalizeFa } from '@/lib/text'
 import { parseStored } from './storage'
@@ -232,6 +232,42 @@ const toRanked = (row: RankedRow, publicUrl: (bucket: string, path: string | nul
   rank: row.rank,
   score: row.score,
 })
+
+/**
+ * Groups a set of products into per-day top lists for the home discovery
+ * surface — the same shape `list_daily_winners()` returns: one entry per Tehran
+ * calendar day (newest first), each ranked by votes with a per-day cap.
+ */
+function groupDailyWinners(
+  rows: LaunchRow[],
+  days: number,
+  perDay: number,
+  publicUrl: (bucket: string, path: string | null) => string | null,
+): DailyGroup[] {
+  const byDay = new Map<string, RankedProduct[]>()
+  for (const row of rows) {
+    if (!row.published_at) continue
+    const day = tehranDateLabel(new Date(row.published_at))
+    const list = byDay.get(day) ?? []
+    list.push(toRankedLaunch(row, publicUrl))
+    byDay.set(day, list)
+  }
+  return [...byDay.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .slice(0, Math.max(1, days))
+    .map(([day, items]) => ({
+      day,
+      items: items
+        .sort(
+          (a, b) =>
+            b.votesCount - a.votesCount ||
+            (b.publishedAt ?? '').localeCompare(a.publishedAt ?? '') ||
+            a.id.localeCompare(b.id),
+        )
+        .slice(0, Math.max(1, perDay))
+        .map((item, index) => ({ ...item, rank: index + 1, categoryName: item.category?.name ?? null })),
+    }))
+}
 
 /** A product published inside the leaderboard window, before any window votes. */
 const toRankedLaunch = (
@@ -996,51 +1032,34 @@ export function createSupabaseApi(url: string, key: string, client?: SupabaseCli
     },
 
     async listDailyWinners({ days = 7, perDay = 5 }) {
-      const rows = check(await supabase.rpc('list_daily_winners', { p_days: days, p_per_day: perDay })) as {
-        day: string
-        rank: number
-        id: string
-        slug: string
-        name: string
-        tagline: string
-        logo_path: string | null
-        votes_count: number
-        comments_count: number
-        views_count: number
-        published_at: string | null
-        category_slug: string | null
-        category_name: string | null
-        rating_avg: number | null
-        rating_count: number | null
-        verified: boolean | null
-      }[]
-      const groups = new Map<string, DailyGroup>()
-      for (const row of rows) {
-        const key = String(row.day).slice(0, 10)
-        if (!groups.has(key)) groups.set(key, { day: key, items: [] })
-        groups.get(key)!.items.push({
-          id: row.id,
-          slug: row.slug,
-          name: row.name,
-          tagline: row.tagline,
-          logoUrl: publicUrl('product-logos', row.logo_path) ?? localLogo(row.id),
-          votesCount: row.votes_count,
-          commentsCount: row.comments_count,
-          viewsCount: row.views_count,
-          ratingAvg: Number(row.rating_avg ?? 0),
-          ratingCount: Number(row.rating_count ?? 0),
-          verified: Boolean(row.verified),
-          publishedAt: row.published_at,
-          category:
-            row.category_slug && row.category_name
-              ? { id: '', slug: row.category_slug, name: row.category_name }
-              : null,
-          tags: [],
-          rank: row.rank,
-          categoryName: row.category_name,
-        })
+      // The home page always shows a *week* of launches, but imports are bursty:
+      // when nothing was published in the last 7 days the rolling window is
+      // empty. So default to the window ending today, and if it turns up nothing,
+      // step back one window at a time until a non-empty one is found.
+      const span = Math.max(1, days)
+      const weeksBack = 12
+      const today = tehranDateLabel()
+      const anchorDay = new Date(`${today}T12:00:00+03:30`)
+      const stepMs = span * 24 * 60 * 60 * 1000
+
+      for (let week = 0; week < weeksBack; week += 1) {
+        const endDay = tehranDateLabel(new Date(anchorDay.getTime() - week * stepMs))
+        const window = dayWindowEndingOn(endDay, span)
+        const rows = check(
+          await supabase
+            .from('products')
+            .select(LEADERBOARD_SELECT)
+            .eq('status', 'published')
+            .gte('published_at', window.startIso)
+            .lt('published_at', window.endIso)
+            .order('votes_count', { ascending: false })
+            .order('published_at', { ascending: false })
+            .limit(500)
+            .returns<LaunchRow[]>(),
+        )
+        if (rows.length > 0) return groupDailyWinners(rows, span, perDay, publicUrl)
       }
-      return [...groups.values()]
+      return []
     },
 
     async listLeaderboard({ period, page, anchor }) {

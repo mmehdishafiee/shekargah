@@ -44,6 +44,25 @@ export function leaderboardWindow(
   }
 }
 
+/**
+ * The half-open Tehran-time window covering `span` consecutive days that *end*
+ * on `endDay` (inclusive). The home page anchors this on the latest launch so
+ * the discovery list covers a full week instead of going blank between imports.
+ */
+export function dayWindowEndingOn(
+  endDay: string,
+  span: number,
+): { startDay: string; endDay: string; startIso: string; endIso: string } {
+  const endStart = new Date(`${endDay}T00:00:00+03:30`)
+  const startStart = new Date(endStart.getTime() - (span - 1) * DAY_MS)
+  return {
+    startDay: tehranDateLabel(startStart),
+    endDay,
+    startIso: startStart.toISOString(),
+    endIso: new Date(endStart.getTime() + DAY_MS).toISOString(),
+  }
+}
+
 /** True when `timestamp` falls on the given Tehran calendar day. */
 export function isOnTehranDay(timestamp: string, date: string): boolean {
   return tehranDateLabel(new Date(timestamp)) === date

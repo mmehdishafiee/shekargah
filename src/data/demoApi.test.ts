@@ -232,4 +232,35 @@ describe('demo backend mirrors the database rules', () => {
     const other = await api.listDailyProducts({ date: '2000-01-01', page: 0 })
     expect(other.items).toHaveLength(0)
   })
+
+  it('shows a whole week of winners, stepping back to the last non-empty week', async () => {
+    const groups = await api.listDailyWinners({ days: 7, perDay: 5 })
+    expect(groups.length).toBeGreaterThan(0)
+    // Newest day first, and no day repeats.
+    const days = groups.map((group) => group.day)
+    expect(days).toEqual([...days].sort((a, b) => b.localeCompare(a)))
+    expect(new Set(days).size).toBe(days.length)
+    // Every group is inside the seven-day window that ends on the newest day.
+    const newest = days[0]!
+    const start = new Date(`${newest}T00:00:00+03:30`).getTime() - 6 * 24 * 60 * 60 * 1000
+    for (const group of groups) {
+      const at = new Date(`${group.day}T00:00:00+03:30`).getTime()
+      expect(at).toBeGreaterThanOrEqual(start)
+      expect(group.items.length).toBeLessThanOrEqual(5)
+      expect(group.items.map((item) => item.rank)).toEqual(group.items.map((_, i) => i + 1))
+    }
+  })
+
+  it('falls back to an earlier week when the current one is empty', async () => {
+    // Seed the demo state as if "now" were a month ago, so every product is at
+    // least four weeks old and the week ending today is empty. The home list
+    // must then step back to the most recent week that launched products.
+    const aMonthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    const oldApi = createDemoApi({ storage: null, state: createDemoState(aMonthAgo) })
+    const groups = await oldApi.listDailyWinners({ days: 7, perDay: 5 })
+    expect(groups.length).toBeGreaterThan(0)
+    const newest = groups[0]!
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+    expect(new Date(`${newest.day}T00:00:00+03:30`).getTime()).toBeLessThan(weekAgo)
+  })
 })

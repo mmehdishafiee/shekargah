@@ -1,5 +1,5 @@
 import { ApiError } from '@/lib/errors'
-import { leaderboardWindow, tehranDateLabel } from '@/lib/engagement'
+import { dayWindowEndingOn, leaderboardWindow, tehranDateLabel } from '@/lib/engagement'
 import { normalizeFa, slugify } from '@/lib/text'
 import { createDemoState, type DemoComment, type DemoProduct, type DemoState, type DemoUser } from './demoSeed'
 import {
@@ -575,6 +575,7 @@ export function createDemoApi(options: { storage?: DemoStorage | null; latencyMs
 
     async listDailyWinners({ days = 7, perDay = 5 }) {
       await wait()
+      const span = Math.max(1, days)
       const groups = new Map<string, { day: string; items: (ProductSummary & { rank: number; categoryName: string | null })[] }>()
       const published = state.products
         .filter((p) => p.status === 'published' && p.publishedAt)
@@ -588,10 +589,23 @@ export function createDemoApi(options: { storage?: DemoStorage | null; latencyMs
           categoryName: state.categories.find((c) => c.id === product.categoryId)?.name ?? null,
         })
       }
-      return [...groups.values()]
-        .sort((a, b) => b.day.localeCompare(a.day))
-        .slice(0, days)
-        .map((group) => ({ day: group.day, items: group.items.slice(0, perDay) }))
+      // Prefer the window that ends today; if it has nothing, step back one
+      // window at a time so the home page still shows the most recent span that
+      // launched products (imports are bursty, so the current week is often
+      // empty).
+      const today = tehranDateLabel()
+      const todayStart = new Date(`${today}T00:00:00+03:30`).getTime()
+      const stepMs = span * 24 * 60 * 60 * 1000
+      for (let week = 0; week < 12; week += 1) {
+        const endDay = tehranDateLabel(new Date(todayStart - week * stepMs))
+        const { startDay, endDay: last } = dayWindowEndingOn(endDay, span)
+        const window = [...groups.values()]
+          .filter((group) => group.day >= startDay && group.day <= last)
+          .sort((a, b) => b.day.localeCompare(a.day))
+          .slice(0, span)
+        if (window.length > 0) return window.map((group) => ({ day: group.day, items: group.items.slice(0, perDay) }))
+      }
+      return []
     },
 
     async listLeaderboard({ period, page, anchor }) {
