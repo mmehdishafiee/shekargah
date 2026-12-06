@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { tehranDateLabel } from '@/lib/engagement'
 import { createDemoApi } from './demoApi'
 import { DEMO_ADMIN_EMAIL, DEMO_USER_EMAIL, createDemoState } from './demoSeed'
 import type { ShekargahApi } from './types'
@@ -13,6 +14,8 @@ const input = {
   categoryId: 'c-01',
   tags: [] as string[],
   logo: null,
+  screenshots: [] as File[],
+  credit: { role: 'maker' as const },
 }
 
 beforeEach(() => {
@@ -96,8 +99,21 @@ describe('demo backend mirrors the database rules', () => {
     expect((await api.listComments(first!.id)).some((c) => c.id === comment!.id)).toBe(false)
   })
 
-  it('filters feed by tags and maps tags onto products', async () => {
-    const feed = await api.listProducts({ sort: 'newest', tags: ['open-source'], page: 0 })
+  it('lists a member’s own comments and reviews with their product', async () => {
+    const comments = await api.listProfileComments('u-sara')
+    expect(comments.length).toBeGreaterThan(0)
+    expect(comments.every((c) => c.product && c.product.slug.length > 0)).toBe(true)
+
+    const reviews = await api.listProfileReviews('u-sara')
+    expect(reviews.length).toBeGreaterThan(0)
+    expect(reviews.every((r) => r.rating >= 1 && r.rating <= 5 && r.product)).toBe(true)
+
+    // A member with no activity gets an empty timeline rather than everything.
+    expect(await api.listProfileComments('u-nobody')).toEqual([])
+    expect(await api.listProfileReviews('u-nobody')).toEqual([])
+  })
+
+  it('filters feed by tags and maps tags onto products', async () => {    const feed = await api.listProducts({ sort: 'newest', tags: ['open-source'], page: 0 })
     expect(feed.items.length).toBeGreaterThan(0)
     expect(feed.items.every((p) => p.tags.some((tag) => tag.slug === 'open-source'))).toBe(true)
 
@@ -186,6 +202,17 @@ describe('demo backend mirrors the database rules', () => {
     expect(board.items[0]?.score).toBe(1)
   })
 
+  it('lists the products of a period even when nobody has voted yet', async () => {
+    const newest = (await api.listProducts({ sort: 'newest', page: 0 })).items[0]!
+    const weekly = await api.listLeaderboard({ period: 'weekly', page: 0 })
+    const row = weekly.items.find((item) => item.id === newest.id)
+    expect(row).toBeDefined()
+    expect(row!.score).toBe(0)
+    // A period with nothing published and nothing voted stays empty.
+    const empty = await api.listLeaderboard({ period: 'monthly', page: 0, anchor: '2000-01-01' })
+    expect(empty.items).toHaveLength(0)
+  })
+
   it('ranks trending by recent votes and comments', async () => {
     await api.signIn({ email: DEMO_USER_EMAIL, password: 'x' })
     const [first, second] = (await api.listProducts({ sort: 'popular', page: 0 })).items
@@ -197,10 +224,43 @@ describe('demo backend mirrors the database rules', () => {
   })
 
   it('returns only products published on the requested day', async () => {
-    const today = new Date().toISOString().slice(0, 10)
-    const daily = await api.listDailyProducts({ date: today, page: 0 })
-    expect(daily.items.every((p) => p.publishedAt?.startsWith(today))).toBe(true)
+    const published = (await api.listProducts({ sort: 'newest', page: 0 })).items[0]!
+    const target = tehranDateLabel(new Date(published.publishedAt!))
+    const daily = await api.listDailyProducts({ date: target, page: 0 })
+    expect(daily.items.length).toBeGreaterThan(0)
+    expect(daily.items.every((p) => p.publishedAt && tehranDateLabel(new Date(p.publishedAt)) === target)).toBe(true)
     const other = await api.listDailyProducts({ date: '2000-01-01', page: 0 })
     expect(other.items).toHaveLength(0)
+  })
+
+  it('shows a whole week of winners, stepping back to the last non-empty week', async () => {
+    const groups = await api.listDailyWinners({ days: 7, perDay: 5 })
+    expect(groups.length).toBeGreaterThan(0)
+    // Newest day first, and no day repeats.
+    const days = groups.map((group) => group.day)
+    expect(days).toEqual([...days].sort((a, b) => b.localeCompare(a)))
+    expect(new Set(days).size).toBe(days.length)
+    // Every group is inside the seven-day window that ends on the newest day.
+    const newest = days[0]!
+    const start = new Date(`${newest}T00:00:00+03:30`).getTime() - 6 * 24 * 60 * 60 * 1000
+    for (const group of groups) {
+      const at = new Date(`${group.day}T00:00:00+03:30`).getTime()
+      expect(at).toBeGreaterThanOrEqual(start)
+      expect(group.items.length).toBeLessThanOrEqual(5)
+      expect(group.items.map((item) => item.rank)).toEqual(group.items.map((_, i) => i + 1))
+    }
+  })
+
+  it('falls back to an earlier week when the current one is empty', async () => {
+    // Seed the demo state as if "now" were a month ago, so every product is at
+    // least four weeks old and the week ending today is empty. The home list
+    // must then step back to the most recent week that launched products.
+    const aMonthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    const oldApi = createDemoApi({ storage: null, state: createDemoState(aMonthAgo) })
+    const groups = await oldApi.listDailyWinners({ days: 7, perDay: 5 })
+    expect(groups.length).toBeGreaterThan(0)
+    const newest = groups[0]!
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+    expect(new Date(`${newest.day}T00:00:00+03:30`).getTime()).toBeLessThan(weekAgo)
   })
 })
